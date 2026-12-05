@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"C:/Users/mrmal/le dev/Relay/relay.js\" session-start codex",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

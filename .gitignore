@@ -1,0 +1,5 @@
+state/
+node_modules/
+test/sessions/
+test/live*/
+test/scratch-*/
