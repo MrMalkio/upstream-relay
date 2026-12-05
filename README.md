@@ -85,6 +85,16 @@ Each request shows which session asked, what it is working on, its latest progre
 
 In `--answers`, `"1"` means the first question; the values are option labels or your own words. To give the child further instructions, send it a normal message; a refusal message reaches the agent as an error, not as an instruction from you.
 
+### Auto-approve routine requests
+
+A busy parent can let routine approvals through without being woken:
+
+```
+relay policy set --cwd-prefix "C:\work\project" --harness codex --allow-tools Bash,mcp__codex_app__send_message_to_thread
+```
+
+Approvals from that parent's children working in that folder (or below it), for those tools, are allowed as soon as they are raised, unless the request itself matches a deny pattern. A built-in list always applies (`gh pr merge`, push to main, force push, `reset --hard`, `rm -rf`, `Remove-Item -Recurse`, `git clean`, `--admin`, `credential`, `secret`, and a few more); add your own with `--deny-pattern <regex>`. Only the request is checked, never the child's prompts. Questions are never auto-answered. `relay wait` stays asleep for what a policy allowed and lists it when it next wakes; `relay ledger` marks each one `auto:<policy id>`. `relay policy list | remove <id> | check <event id>` manage and explain policies; `--ttl-hours N` makes one expire.
+
 ### Keep the parent up to date
 
 `relay prelay "Found the cause: the token expires early"` leaves a short progress note. Notes expire after 24 hours, and the latest three travel with every request, so the parent knows where the work stands, not just what the goal is.
@@ -132,7 +142,7 @@ Upstream Relay carries **prompts and their answers**. Its companion skill, **[wh
 | [`docs/`](https://github.com/MrMalkio/upstream-relay/tree/main/docs/) | Research: every prompt type and how to answer it |
 | `state/` | Created at run time: routes, requests, answers. Not in git |
 
-Tests: `npm test` (response shapes). Live end-to-end tests: see "Verify the adapter" in [docs/codex-interactions.md](https://github.com/MrMalkio/upstream-relay/blob/main/docs/codex-interactions.md).
+Tests: `npm test` (response shapes and auto-allow policies). Live end-to-end tests: see "Verify the adapter" in [docs/codex-interactions.md](https://github.com/MrMalkio/upstream-relay/blob/main/docs/codex-interactions.md).
 
 ## Roadmap
 

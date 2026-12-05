@@ -13,6 +13,8 @@
 //   node relay.js answer <event_id> --allow | --deny [--message M] | --answers '<json>' | --text 'T'
 //   node relay.js answer-for <event_id> [--timeout s]           (block until answered; prints the answer)
 //   node relay.js wait | inbox                                  (upstream: pick up pending requests)
+//   node relay.js policy set --cwd-prefix <dir> [--harness h] --allow-tools <list> [--deny-pattern re]... | list | remove <id> | check <event_id>
+//                                                               (upstream: auto-allow routine child approvals)
 //   node relay.js hook <harness>        (PermissionRequest hook: copies the prompt upstream, waits for an answer, returns it; no route = no-op)
 //   node relay.js ingest               (stdin: one v1 event from another capture, e.g. codex-capture.cjs)
 //   node relay.js flush                 (deliver queued events; safe to run any time)
@@ -210,6 +212,9 @@ function pickAnswer(map, q, i) {
 function enqueue(ev) {
   append(EVENTS, ev);
   append(DELIV, { event_id: ev.event_id, status: 'queued', attempt: 0, at: now() });
+  // A routine approval covered by the upstream's auto-allow policy is answered now, before anyone is woken.
+  const pol = matchingPolicy(ev);
+  if (pol) return autoAllow(ev, pol);
   if (!process.env.RELAY_NO_FLUSH) {
     const c = spawn(process.execPath, [__filename, ...(process.env.RELAY_HOME ? ['--home', process.env.RELAY_HOME] : []), 'flush'], { detached: true, stdio: 'ignore', windowsHide: true });
     c.unref();
@@ -394,19 +399,26 @@ function markSeen(ev, me) {
   append(DELIV, { event_id: ev.event_id, status: 'delivered', attempt, at: now(), to: me, detail: 'picked up by upstream inbox' });
 }
 function inbox(args) {
-  const me = whoami(args), p = pendingFor(me);
+  const me = whoami(args); autoAllowPending(me);
+  const auto = autoReport(me), p = pendingFor(me);
+  if (auto) console.log(auto + '\n' + '-'.repeat(60));
   if (!p.length) return console.log('no pending requests');
   for (const ev of p) { console.log(render(ev) + '\n' + '-'.repeat(60)); markSeen(ev, me); }
 }
 // Blocks until a pending request for this upstream arrives that it has not seen, prints it, exits.
 // Run it as a background task in a Claude session: the session is woken when it exits.
+// Requests covered by this upstream's auto-allow policies are answered without waking it; they are
+// listed (once) when it next wakes.
 function wait(args) {
   const me = whoami(args), i = args.indexOf('--timeout'), end = Date.now() + (i >= 0 ? Number(args[i + 1]) : 3600) * 1000;
   for (;;) {
+    autoAllowPending(me);
     const seen = new Set(readLines(SEEN).filter(x => sameSession(x.by, me)).map(x => x.event_id));
     const p = pendingFor(me).filter(e => !seen.has(e.event_id));
+    const timedOut = Date.now() > end;
+    if (p.length || timedOut) { const auto = autoReport(me); if (auto) console.log(auto + '\n' + '-'.repeat(60)); }
     if (p.length) { for (const ev of p) { console.log(render(ev) + '\n' + '-'.repeat(60)); markSeen(ev, me); } return; }
-    if (Date.now() > end) { console.log('no new requests (timeout)'); process.exitCode = 3; return; }
+    if (timedOut) { console.log('no new requests (timeout)'); process.exitCode = 3; return; }
     sleepMs(1000);
   }
 }
@@ -415,11 +427,138 @@ function promptHook() {
   let h = {}; try { h = JSON.parse(fs.readFileSync(0, 'utf8')); } catch {}
   if (!h.session_id) return;
   const me = { harness: 'claude', session_id: h.session_id };
+  autoAllowPending(me);
   const seen = new Set(readLines(SEEN).filter(x => sameSession(x.by, me)).map(x => x.event_id));
   const p = pendingFor(me).filter(e => !seen.has(e.event_id));
   if (!p.length) return;
   p.forEach(ev => markSeen(ev, me));
   process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: p.map(render).join('\n\n') } }));
+}
+
+// ---------- auto-allow policies ----------
+// An upstream can let routine approvals from its children through without being woken:
+//   relay policy set --cwd-prefix <path> [--harness codex|claude] --allow-tools <list> [--deny-pattern <regex>]...
+// Only approvals are ever auto-answered (questions always reach the upstream), only when the child's
+// cwd is the prefix folder or inside it, the tool is listed, and no deny pattern matches the request
+// itself (the tool input; never the child's prompts or other context). Every auto-answer is recorded
+// in answers.jsonl with answered_by.auto = "auto:<policy id>".
+const POLICIES = path.join(HOME, 'policies.json');   // { "<id>": { id, upstream, cwd_prefixes, harness, allow_tools, deny_patterns, ... } }
+// Always applied, on top of a policy's own --deny-pattern list. Case-insensitive.
+const DEFAULT_DENY = [
+  '\\bgh\\s+pr\\s+merge\\b',
+  '\\bpush\\b[^\\n;|&]*?\\s\\+?(?:HEAD:)?(?:refs/heads/)?(?:main|master)\\b',   // push to main
+  '\\bpush\\b[^\\n;|&]*(?:--force|\\s-f\\b|\\s\\+[\\w/])',                     // force push
+  '\\breset\\s+--hard\\b',
+  '\\brm\\s+(?:-\\w+\\s+)*-\\w*(?:r\\w*f|f\\w*r)',                              // rm -rf / -fr
+  'Remove-Item\\b[^\\n;|]*-Recurse',
+  '\\bgit\\s+clean\\b',
+  '--admin\\b',
+  'chirp\\.env', 'DPAPI', '\\.sqlite', 'credential', 'secret',
+];
+const PLAN_TOOLS = ['ExitPlanMode']; // plan approvals are decisions: only auto-allowed when named, never by "*"
+const readPolicies = () => readJson(POLICIES, {});
+const livePolicy = p => !p.expires_at || Date.parse(p.expires_at) > Date.now();
+// Paths compare as plain strings, never as regexes: forward slashes, no trailing slash, and on Windows
+// case-insensitive with /c/... read as c:/...
+function normPath(p) {
+  if (p == null || p === '') return null;
+  let s = String(p).replace(/\\/g, '/');
+  if (process.platform === 'win32' || /^[a-z]:\//i.test(s)) s = s.replace(/^\/([a-z])\//i, '$1:/').toLowerCase();
+  return s.replace(/\/+$/, '') || '/';
+}
+function underPrefix(cwd, prefix) {
+  const c = normPath(cwd), p = normPath(prefix);
+  return !!c && !!p && (c === p || c.startsWith(p.endsWith('/') ? p : p + '/'));
+}
+const toolAllowed = (list, name) => list.some(t => t === '*' ? !PLAN_TOOLS.includes(name) : t.endsWith('*') ? String(name).startsWith(t.slice(0, -1)) : t === name);
+// The request body only: the tool input as rendered after "Request:", plus every string in it unescaped.
+function requestTexts(input) {
+  const leaves = [];
+  const walk = v => { if (typeof v === 'string') leaves.push(v); else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { leaves.push(k); walk(x); } };
+  walk(input);
+  return [JSON.stringify(input ?? null, null, 2), leaves.join('\n')];
+}
+// Why a policy does or does not cover an event. { ok, reason }
+function policyVerdict(p, ev) {
+  const up = readJson(ROUTES, {})[sourceKey(ev)]?.upstream || ev.upstream;
+  if (ev.kind !== 'approval') return { ok: false, reason: 'questions always reach the upstream' };
+  if (!livePolicy(p)) return { ok: false, reason: `expired ${p.expires_at}` };
+  if (!sameSession(p.upstream, up)) return { ok: false, reason: `policy belongs to ${p.upstream.harness}:${p.upstream.session_id}, not this request's upstream` };
+  if (p.harness && p.harness !== ev.source.harness) return { ok: false, reason: `child harness is ${ev.source.harness}, policy covers ${p.harness}` };
+  if (!p.cwd_prefixes.some(x => underPrefix(ev.source.cwd, x))) return { ok: false, reason: `child cwd ${ev.source.cwd || '(unknown)'} is not under ${p.cwd_prefixes.join(' or ')}` };
+  const tool = ev.payload && ev.payload.tool_name;
+  if (!toolAllowed(p.allow_tools, tool)) return { ok: false, reason: `tool ${tool} is not in ${p.allow_tools.join(',')}` };
+  const texts = requestTexts(ev.payload.tool_input);
+  for (const pat of DEFAULT_DENY.concat(p.deny_patterns || [])) {
+    const re = new RegExp(pat, 'i');
+    if (texts.some(t => re.test(t))) return { ok: false, reason: `request matches deny pattern /${pat}/` };
+  }
+  return { ok: true, reason: `${tool} under ${p.cwd_prefixes.join(' or ')}, no deny pattern matched` };
+}
+function matchingPolicy(ev) {
+  if (ev.kind !== 'approval') return null;
+  for (const p of Object.values(readPolicies())) { try { if (policyVerdict(p, ev).ok) return p; } catch {} }
+  return null;
+}
+function autoAllow(ev, p) {
+  if (firstAnswer(ev.event_id)) return;
+  const tag = `auto:${p.id}`;
+  append(ANSWERS, { event_id: ev.event_id, answer: { behavior: 'allow', kind: 'approval', auto: tag }, answered_by: { harness: 'policy', session_id: p.id, auto: tag, upstream: p.upstream }, at: now(), superseded: false });
+  append(DELIV, { event_id: ev.event_id, status: 'delivered', attempt: 0, at: now(), to: p.upstream, detail: tag });
+}
+// Requests captured before a policy existed (or while it was missing) are caught here.
+function autoAllowPending(me) { for (const ev of pendingFor(me)) { const p = matchingPolicy(ev); if (p) autoAllow(ev, p); } }
+// Lists auto-answers for this upstream it has not been told about yet, then marks them seen.
+function autoReport(me) {
+  const seen = new Set(readLines(SEEN).filter(x => sameSession(x.by, me)).map(x => x.event_id));
+  const done = readLines(ANSWERS).filter(a => a.answered_by && a.answered_by.harness === 'policy' && sameSession(a.answered_by.upstream, me) && !seen.has(a.event_id));
+  if (!done.length) return '';
+  const evs = new Map(readLines(EVENTS).map(e => [e.event_id, e]));
+  const rows = done.map(a => { const ev = evs.get(a.event_id); append(SEEN, { event_id: a.event_id, by: me, at: now(), auto: a.answered_by.auto });
+    return `  ${a.at}  ${a.answered_by.auto}  ${ev ? `${sourceKey(ev)}  ${ev.payload.tool_name}: ${clip(JSON.stringify(ev.payload.tool_input), 120)}` : a.event_id}`; });
+  return `[Upstream Relay] Auto-allowed ${done.length} request(s) by policy since the last check (relay ledger shows them all):\n${rows.join('\n')}`;
+}
+function policyOwner(args) {
+  const i = args.indexOf('--for');
+  if (i >= 0) return parseRef(args[i + 1]);
+  if (process.env.CLAUDE_CODE_SESSION_ID) return { harness: 'claude', session_id: process.env.CLAUDE_CODE_SESSION_ID };
+  if (process.env.CODEX_THREAD_ID) return { harness: 'codex', session_id: process.env.CODEX_THREAD_ID };
+  throw new Error('cannot tell which upstream owns this policy; run it inside the upstream session or pass --for <claude|codex>:<id>');
+}
+function policyCmd(args) {
+  const [sub, ...rest] = args;
+  const all = f => rest.flatMap((x, i) => x === f && rest[i + 1] != null ? [rest[i + 1]] : []);
+  const one = f => all(f).pop();
+  const ps = readPolicies();
+  const show = p => `${p.id}  for ${p.upstream.harness}:${p.upstream.session_id}${livePolicy(p) ? '' : '  (EXPIRED)'}\n   cwd under: ${p.cwd_prefixes.join(' | ')}\n   child harness: ${p.harness || 'any'}   tools: ${p.allow_tools.join(',')}\n   extra deny: ${(p.deny_patterns || []).join('  ') || '(none; built-in list always applies)'}${p.expires_at ? '\n   expires: ' + p.expires_at : ''}`;
+  const save = x => { const tmp = POLICIES + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(x, null, 2)); fs.renameSync(tmp, POLICIES); };
+  if (sub === 'set') {
+    const upstream = policyOwner(rest);
+    const cwd_prefixes = all('--cwd-prefix').map(x => { x = x.replace(/^\/([a-z])\//i, process.platform === 'win32' ? '$1:/' : '/$1/'); return path.isAbsolute(x) ? x : path.resolve(x); });
+    if (!cwd_prefixes.length) throw new Error('--cwd-prefix <folder> is required');
+    const allow_tools = all('--allow-tools').flatMap(x => x.split(',')).map(x => x.trim()).filter(Boolean);
+    if (!allow_tools.length) throw new Error('--allow-tools <Tool,Other,...> is required ("*" for any tool except plan approvals)');
+    const harness = one('--harness') || null; if (harness) checkHarness(harness);
+    const deny_patterns = all('--deny-pattern');
+    for (const d of deny_patterns) { try { new RegExp(d, 'i'); } catch (e) { throw new Error(`bad --deny-pattern ${d}: ${e.message}`); } }
+    const ttl = one('--ttl-hours');
+    if (ttl != null && !(Number(ttl) >= 0)) throw new Error('--ttl-hours must be a number of hours');
+    const id = one('--id') || 'pol-' + crypto.randomBytes(3).toString('hex');
+    if (!/^[\w.-]+$/.test(id)) throw new Error('policy id may only use letters, digits, ".", "_" and "-"');
+    const p = { id, upstream, cwd_prefixes, harness, allow_tools, deny_patterns, created_at: now(), created_by: process.env.USERNAME || null,
+      ...(ttl != null ? { expires_at: new Date(Date.now() + Number(ttl) * 3600000).toISOString() } : {}) };
+    const prev = ps[id]; ps[id] = p; save(ps);
+    return console.log(`${prev ? 'updated' : 'saved'} policy ${id}\n${show(p)}`);
+  }
+  if (sub === 'list' || !sub) { const l = Object.values(ps); return console.log(l.length ? l.map(show).join('\n') : 'no policies'); }
+  if (sub === 'remove') { if (!ps[rest[0]]) throw new Error('no such policy: ' + rest[0]); delete ps[rest[0]]; save(ps); return console.log('removed policy ' + rest[0]); }
+  if (sub === 'check') {
+    const ev = readLines(EVENTS).find(e => e.event_id === rest[0]); if (!ev) throw new Error('no such event: ' + rest[0]);
+    const l = Object.values(ps); if (!l.length) return console.log('not auto-allowed: no policies');
+    const v = l.map(p => [p.id, policyVerdict(p, ev)]), hit = v.find(([, x]) => x.ok);
+    return console.log(`${hit ? `auto-allowed by ${hit[0]}` : 'not auto-allowed'}\n${v.map(([id, x]) => `  ${id}: ${x.ok ? 'covers it' : 'no'} (${x.reason})`).join('\n')}`);
+  }
+  throw new Error('usage: relay policy set|list|remove <id>|check <event id>');
 }
 
 // ---------- self-service: name an upstream, set a goal, directory, ledger ----------
@@ -476,7 +615,7 @@ function ledger(args) {
     if (only && ev.source.session_id !== only && key(ev.source.harness, ev.source.session_id) !== only) continue;
     const a = ans[ev.event_id], c = ev.context || {};
     const what = ev.kind === 'question' ? questionsOf(ev).map(q => q.question).join(' | ') : `${ev.payload.tool_name}: ${clip(JSON.stringify(ev.payload.tool_input), 120)}`;
-    console.log(`${ev.created_at}  ${ev.kind}  ${ev.source.harness}:${ev.source.session_id}${c.title ? ' "' + c.title + '"' : ''}\n   asked: ${what}\n   ${a ? `answered ${a.at} by ${a.answered_by.harness}:${a.answered_by.session_id}: ${JSON.stringify(a.answer.answers || a.answer.behavior)}${a.answer.message ? ' (' + a.answer.message + ')' : ''}` : 'unanswered'}`);
+    console.log(`${ev.created_at}  ${ev.kind}  ${ev.source.harness}:${ev.source.session_id}${c.title ? ' "' + c.title + '"' : ''}\n   asked: ${what}\n   ${a ? `answered ${a.at} by ${a.answered_by.auto || `${a.answered_by.harness}:${a.answered_by.session_id}`}: ${JSON.stringify(a.answer.answers || a.answer.behavior)}${a.answer.message ? ' (' + a.answer.message + ')' : ''}` : 'unanswered'}`);
   }
 }
 
@@ -496,6 +635,7 @@ try {
   else if (cmd === 'upstream') upstreamCmd(a);
   else if (cmd === 'goal') goalCmd(a);
   else if (cmd === 'prelay') prelayCmd(a);
+  else if (cmd === 'policy') policyCmd(a);
   else if (cmd === 'session-start') sessionStart(a[0]);
   else if (cmd === 'sessions') sessions();
   else if (cmd === 'ledger') ledger(a);
@@ -509,5 +649,5 @@ try {
   else if (cmd === 'status') status();
   else if (cmd === 'version' || cmd === '--version' || cmd === '-v') console.log(require('./package.json').version);
   else if (cmd === 'render') { const ev = readLines(EVENTS).find(e => e.event_id === a[0]); console.log(ev ? render(ev) : 'no such event'); }
-  else { console.log(fs.readFileSync(__filename, 'utf8').split(/\r?\n/).slice(1, 26).join('\n')); process.exitCode = cmd ? 1 : 0; }
+  else { console.log(fs.readFileSync(__filename, 'utf8').split(/\r?\n/).slice(1, 28).join('\n')); process.exitCode = cmd ? 1 : 0; }
 } catch (e) { console.error('relay: ' + e.message); process.exitCode = 1; }
