@@ -1,8 +1,10 @@
 # Upstream Relay
 
-**Version 0.0.1** · Claude Code and Codex · Windows tested, Node.js 22 or later
+**Version 0.0.1 · research preview** · Claude Code and Codex · Windows tested, Node.js 22 or later
 
 Answer one agent session's questions and approval requests from another session.
+
+Upstream Relay is a research preview component of [Chirp](https://www.chrrpr.com), a push-to-talk radio system for your agents: you handle their questions and talk with your agent sessions push-to-talk style.
 
 When you run several agent sessions at once, each one stops and waits whenever it needs you: "Can I run this command?", "Which option do you want?", "Is this plan OK?". Upstream Relay sends those prompts to one session you choose, the **upstream** (the parent). You, or the agent in that session, answer there, and the answer goes back into the waiting session (the **child**). It works across harnesses: Claude Code to Claude Code, Codex to Codex, and either way between them.
 
@@ -42,7 +44,7 @@ Whichever answer reaches the child's prompt first is the one used. Every answer 
    ```powershell
    node install/install.js
    ```
-   Use `--claude` or `--codex` for just one, or `--dry-run` to see what it would change. If you prefer to edit settings yourself, copy from `install/claude-settings.example.json` and `install/codex-hooks.example.json`.
+   Use `--claude` or `--codex` for just one, or `--dry-run` to see what it would change. If you prefer to edit settings yourself, copy from [install/claude-settings.example.json](https://github.com/MrMalkio/upstream-relay/blob/main/install/claude-settings.example.json) and [install/codex-hooks.example.json](https://github.com/MrMalkio/upstream-relay/blob/main/install/codex-hooks.example.json).
 4. **Restart** any open Claude Code and Codex sessions so they load the hooks. Codex asks you to review new hooks the first time; approve the relay ones.
 5. **Optional: retries.** If an upstream is busy, the relay retries later. The installer prints a command that runs those retries every 5 minutes (a Windows scheduled task, or a cron line elsewhere).
 
@@ -65,7 +67,7 @@ flowchart TD
 - **Change it:** run `relay upstream ...` again with the new parent. Requests still waiting move to the new parent.
 - **Stop relaying:** `relay upstream --remove`.
 
-The easiest way is to ask the agent. The `relay` skill teaches it these commands, so "your upstream is the session called Planning" or "start a child for the tests and make me its upstream" is enough.
+The easiest way is to ask the agent. The relay skill ([Claude Code](https://github.com/MrMalkio/upstream-relay/blob/main/skills/claude/relay/SKILL.md), [Codex](https://github.com/MrMalkio/upstream-relay/blob/main/skills/codex/relay/SKILL.md)) teaches it these commands, so "your upstream is the session called Planning" or "start a child for the tests and make me its upstream" is enough.
 
 ### Answer from the upstream
 
@@ -105,32 +107,32 @@ In `--answers`, `"1"` means the first question; the values are option labels or 
 
 Tested live on Windows on 2026-12-05 in every direction: Claude Code → Claude Code, Claude Code → Codex, Codex → Claude Code and Codex → Codex. Also tested: a session with no upstream sends nothing, an answer given at the child first wins, and changing the upstream moves open requests.
 
-The full research on every prompt type in both harnesses and how each one is answered is in [docs/interaction-catalog.md](docs/interaction-catalog.md), with Codex detail in [docs/codex-interactions.md](docs/codex-interactions.md).
+The full research on every prompt type in both harnesses and how each one is answered is in [interaction catalog](https://github.com/MrMalkio/upstream-relay/blob/main/docs/interaction-catalog.md), with Codex detail in [docs/codex-interactions.md](https://github.com/MrMalkio/upstream-relay/blob/main/docs/codex-interactions.md).
 
 ## Limits
 
 - **Claude Code parent that is open right now:** the relay can't type into a running Claude Code window, so the parent picks requests up with `relay wait`, `relay inbox`, or when you next send it a message. A Claude Code parent that isn't running is resumed with the request.
-- **Codex child open in the Codex desktop app:** the app keeps its prompts private. Approvals still go through the relay's hook, but for questions to be answered while the prompt stays open, start the Codex child against a shared App Server (`codex --remote`); see [docs/codex-interactions.md](docs/codex-interactions.md).
+- **Codex child open in the Codex desktop app:** the app keeps its prompts private. Approvals still go through the relay's hook, but for questions to be answered while the prompt stays open, start the Codex child against a shared App Server (`codex --remote`); see [docs/codex-interactions.md](https://github.com/MrMalkio/upstream-relay/blob/main/docs/codex-interactions.md).
 - **Plan feedback** ("change step 3") can't travel inside a refusal. Refuse the plan, then send the feedback as a message.
 
 ## Related: whisper-to
 
-Upstream Relay carries **prompts and their answers**. Its companion skill, **whisper-to**, carries **messages**: it delivers a note or a new task straight into another Claude Code or Codex session, or starts a new session with a mission. Use the relay to answer a child's question or approval; use whisper-to to tell a session something it didn't ask for, such as feedback on a plan, a follow-up task or review findings. whisper-to is part of the author's Mojo skills collection.
+Upstream Relay carries **prompts and their answers**. Its companion skill, **whisper-to** from the [Mojo skills collection](https://github.com/MrMalkio/Mojo-public), carries **messages**: it delivers a note or a new task straight into another Claude Code or Codex session, or starts a new session with a mission. Use the relay to answer a child's question or approval; use whisper-to to tell a session something it didn't ask for, such as feedback on a plan, a follow-up task or review findings. The relay skill is also listed in [Mojo](https://github.com/MrMalkio/Mojo-public/tree/main/upstream-relay), alongside the author's other agent skills.
 
 ## Files
 
 | Path | What it is |
 |---|---|
-| `relay.js` | The relay: routes, the Claude Code hook, delivery and answers. Run it with no arguments for every command |
-| `codex/` | Codex capture hook, App Server watcher and the `relay-codex` command |
-| `skills/claude/relay/` | The skill for Claude Code |
-| `skills/codex/relay/` | The skill for Codex |
-| `install/` | The installer and example hook settings |
-| `tools/` | The hidden retry launcher for Windows, and a helper that sends a message to a Codex thread |
-| `docs/` | Research: every prompt type and how to answer it |
+| [`relay.js`](https://github.com/MrMalkio/upstream-relay/blob/main/relay.js) | The relay: routes, the Claude Code hook, delivery and answers. Run it with no arguments for every command |
+| [`codex/`](https://github.com/MrMalkio/upstream-relay/tree/main/codex/) | Codex capture hook, App Server watcher and the `relay-codex` command |
+| [`skills/claude/relay/`](https://github.com/MrMalkio/upstream-relay/tree/main/skills/claude/relay/) | The skill for Claude Code |
+| [`skills/codex/relay/`](https://github.com/MrMalkio/upstream-relay/tree/main/skills/codex/relay/) | The skill for Codex |
+| [`install/`](https://github.com/MrMalkio/upstream-relay/tree/main/install/) | The installer and example hook settings |
+| [`tools/`](https://github.com/MrMalkio/upstream-relay/tree/main/tools/) | The hidden retry launcher for Windows, and a helper that sends a message to a Codex thread |
+| [`docs/`](https://github.com/MrMalkio/upstream-relay/tree/main/docs/) | Research: every prompt type and how to answer it |
 | `state/` | Created at run time: routes, requests, answers. Not in git |
 
-Tests: `npm test` (response shapes). Live end-to-end tests: see "Verify the adapter" in [docs/codex-interactions.md](docs/codex-interactions.md).
+Tests: `npm test` (response shapes). Live end-to-end tests: see "Verify the adapter" in [docs/codex-interactions.md](https://github.com/MrMalkio/upstream-relay/blob/main/docs/codex-interactions.md).
 
 ## Roadmap
 
@@ -138,12 +140,12 @@ Tests: `npm test` (response shapes). Live end-to-end tests: see "Verify the adap
 - MCP elicitation answers in both harnesses.
 - Plan feedback delivered as a message automatically after a refusal.
 - Delivery into an open Claude Code parent without waiting for it.
-- [Chirp](https://www.chrrpr.com) as a place to see requests and answer them.
+- [Chirp](https://www.chrrpr.com) as the place to hear requests and answer them by voice.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/MrMalkio/upstream-relay/blob/main/LICENSE).
 
 ---
 
-Upstream Relay is being built into [Chirp](https://www.chrrpr.com) as a native capability: your agents' questions and approvals reach you wherever you are, and your answer goes straight back to the session that asked, so you can keep your agents moving remotely without sitting in front of each one.
+Upstream Relay is being built into [Chirp](https://www.chrrpr.com) as a native capability. Chirp is audio focused: your agents' questions and approvals come to you over a push-to-talk radio wherever you are, you answer by voice, and the answer goes straight back to the session that asked. That lets you keep your agents moving remotely without sitting in front of each one.
