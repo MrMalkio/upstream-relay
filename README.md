@@ -117,7 +117,7 @@ The full research on every prompt type in both harnesses and how each one is ans
 
 ## Related: whisper-to
 
-Upstream Relay carries **prompts and their answers**. Its companion skill, **whisper-to** from the [Mojo skills collection](https://github.com/MrMalkio/Mojo-public), carries **messages**: it delivers a note or a new task straight into another Claude Code or Codex session, or starts a new session with a mission. Use the relay to answer a child's question or approval; use whisper-to to tell a session something it didn't ask for, such as feedback on a plan, a follow-up task or review findings. The relay skill is also listed in [Mojo](https://github.com/MrMalkio/Mojo-public/tree/main/upstream-relay), alongside the author's other agent skills.
+Upstream Relay carries **prompts and their answers**. Its companion skill, **[whisper-to](https://github.com/MrMalkio/Mojo-public/tree/main/whisper-to)** from the [Mojo skills collection](https://github.com/MrMalkio/Mojo-public), carries **messages**: it delivers a note or a new task straight into another Claude Code, Codex, Antigravity or OpenClaw session, or starts a new session with a mission. Use the relay to answer a child's question or approval; use whisper-to to tell a session something it didn't ask for, such as feedback on a plan, a follow-up task or review findings. The relay skill is also listed in [Mojo](https://github.com/MrMalkio/Mojo-public/tree/main/upstream-relay), alongside the author's other agent skills.
 
 ## Files
 
