@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.0.2 — 2026-12-05
+
+- Auto-allow policies: `relay policy set --cwd-prefix <dir> [--harness codex|claude] --allow-tools <list> [--deny-pattern <regex>]...` lets an upstream approve routine child requests without being woken. Applied when the request is raised, and by `relay wait`, `relay inbox` and the prompt hook for older requests. Questions are never auto-answered; a built-in deny list (merge, push to main, force push, `reset --hard`, `rm -rf`, `git clean`, `--admin`, secrets and credentials) always applies, and is matched against the request only, never the child's prompts. Each auto-answer is in the ledger as `auto:<policy id>`. Also `relay policy list | remove | check`.
+
 ## 0.0.1 — 2026-12-05 (research preview)
 
 First public release.
