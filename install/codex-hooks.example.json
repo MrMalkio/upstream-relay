@@ -1,0 +1,13 @@
+{
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [ { "type": "command", "command": "node \"/path/to/upstream-relay/relay.js\" session-start codex", "timeout": 5 } ] }
+    ],
+    "PermissionRequest": [
+      { "hooks": [ { "type": "command", "command": "node \"/path/to/upstream-relay/codex/codex-capture.cjs\" --wait 30", "timeout": 60 } ] }
+    ],
+    "PreToolUse": [
+      { "matcher": "^request_user_input$", "hooks": [ { "type": "command", "command": "node \"/path/to/upstream-relay/codex/codex-capture.cjs\"", "timeout": 15 } ] }
+    ]
+  }
+}

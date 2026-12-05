@@ -1,0 +1,13 @@
+{
+  "hooks": {
+    "PermissionRequest": [
+      { "matcher": "*", "hooks": [ { "type": "command", "command": "node \"/path/to/upstream-relay/relay.js\" hook claude", "timeout": 600 } ] }
+    ],
+    "SessionStart": [
+      { "matcher": "^(startup|resume)$", "hooks": [ { "type": "command", "command": "node \"/path/to/upstream-relay/relay.js\" session-start claude", "timeout": 10 } ] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [ { "type": "command", "command": "node \"/path/to/upstream-relay/relay.js\" prompt-hook", "timeout": 10 } ] }
+    ]
+  }
+}

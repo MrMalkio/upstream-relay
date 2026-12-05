@@ -69,7 +69,7 @@ Use `codex` in place of `claude` to route to a Codex upstream. Run the commands 
 
 ### Launch with an upstream
 
-The Relay project includes a `.codex/hooks.json` entry for `node relay.js session-start codex`. Add the same hook with the absolute relay path to other child projects that need launch handoff. Set `RELAY_UPSTREAM=codex:PARENT_ID` or `RELAY_UPSTREAM=claude:PARENT_ID` before starting the child. The optional `RELAY_GOAL` is saved with the route. With a remote TUI, set both variables before starting the App Server process that executes the hook. A newly configured command hook is subject to Codex's normal project and hook trust review.
+`node install/install.js --codex` adds the `node relay.js session-start codex` hook to `~/.codex/hooks.json` (see also `install/codex-hooks.example.json`). Set `RELAY_UPSTREAM=codex:PARENT_ID` or `RELAY_UPSTREAM=claude:PARENT_ID` before starting the child. The optional `RELAY_GOAL` is saved with the route. With a remote TUI, set both variables before starting the App Server process that executes the hook. A newly configured command hook is subject to Codex's normal project and hook trust review.
 
 Run the watcher after the startup hook registers the child or after setting a route manually. Starting a watcher with no route exits silently without connecting, and the approval capture skips unregistered prompts. The relay builds Codex context from the thread and actual user messages, leaving unavailable values empty. Use the Codex skill or `node codex/relay.cjs upstream`, `goal`, `sessions`, and `ledger` to inspect and update relay state from within the current Codex session.
 
@@ -96,7 +96,7 @@ For more than one question, use `--answers` with a JSON object whose keys are qu
 Use a project-scoped `.codex/hooks.json` `PermissionRequest` command handler. Give the hook enough time for the wait plus the registry calls. For example, use 60 seconds for the hook timeout and this command:
 
 ```powershell
-node "C:/Users/mrmal/le dev/Relay/codex/codex-capture.cjs" --wait 30
+node "/path/to/upstream-relay/codex/codex-capture.cjs" --wait 30
 ```
 
 Trust this exact hook in the project. It returns the first relay allow/deny as a native hook decision. If the wait expires, the normal local approval then opens. Use the App Server watcher with `--questions-only` if the project uses this hook for approvals. Keep both event capture and response on the watcher for simultaneous local and upstream answers.
@@ -165,7 +165,7 @@ Both installed builds passed with `gpt-5.6-luna`, the smallest model in their re
 | Separate subscribed process answers a genuine plan-mode question while the primary client is still waiting | Both clients saw the same ID. The peer sent an option and free-text Other. The model returned both. The primary client's later contradictory answer had no effect. | Same |
 | Unsubscribed connection is given the live ordinary request ID and replies ahead of the subscribed clients | It never received the prompt, yet its response won and was reflected in the model result. | Same |
 
-Dedicated thread IDs for local evidence are `01a244da-2b26-7da0-b789-4b33a281a0e5` (0.157) and `01a244da-2c91-7d21-ac15-558314afacbe` (0.173). Approval commands were fixed output-only PowerShell calls. The test verified the protocol UI role with a primary App Server client, not a rendered desktop dialog. It did not run the shared relay's production write-back or test the other reverse-request methods live.
+Approval commands were fixed output-only PowerShell calls. The test verified the protocol UI role with a primary App Server client, not a rendered desktop dialog. It did not run the shared relay's production write-back or test the other reverse-request methods live.
 
 ## Appendix A — App Server message shapes
 

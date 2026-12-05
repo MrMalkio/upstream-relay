@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Upstream Relay v1 — shared registry, capture hook, and delivery for Claude Code and Codex.
+// Upstream Relay — shared registry, capture hook, and delivery for Claude Code and Codex.
 //
 //   node relay.js register <child_harness> <child_session_id> <upstream_harness> <upstream_session_id> [--by <who>]
 //   node relay.js unregister <child_harness> <child_session_id>
@@ -18,6 +18,7 @@
 //   node relay.js flush                 (deliver queued events; safe to run any time)
 //   node relay.js mark-delivered <event_id> [note]  (reconcile an event confirmed in the upstream transcript)
 //   node relay.js status                (events and their latest delivery state)
+//   node relay.js version
 //
 // Files (RELAY_HOME, default <project>/state):
 //   routes.json       { "<harness>:<child_session_id>": { upstream:{harness,session_id}, registered_by, registered_at } }
@@ -506,6 +507,7 @@ try {
     console.log('marked ' + a[0]);
   }
   else if (cmd === 'status') status();
+  else if (cmd === 'version' || cmd === '--version' || cmd === '-v') console.log(require('./package.json').version);
   else if (cmd === 'render') { const ev = readLines(EVENTS).find(e => e.event_id === a[0]); console.log(ev ? render(ev) : 'no such event'); }
-  else { console.log(fs.readFileSync(__filename, 'utf8').split('\n').slice(1, 29).join('\n')); process.exitCode = cmd ? 1 : 0; }
+  else { console.log(fs.readFileSync(__filename, 'utf8').split(/\r?\n/).slice(1, 26).join('\n')); process.exitCode = cmd ? 1 : 0; }
 } catch (e) { console.error('relay: ' + e.message); process.exitCode = 1; }

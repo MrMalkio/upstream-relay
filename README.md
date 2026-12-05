@@ -1,44 +1,149 @@
-# Relay
+# Upstream Relay
 
-Lets one session (the **upstream**) see and answer the prompts of other sessions (its **children**), across Claude Code and Codex, in any combination. Built with the Codex session. The research behind it is also input for Chirp.
+**Version 0.0.1** · Claude Code and Codex · Windows tested, Node.js 22 or later
 
-- A child has no route until someone registers one: `node relay.js register <claude|codex> <child_id> <claude|codex> <upstream_id>`. To update, register again. To remove: `unregister`.
-- When a registered child shows a question, an approval request or a plan approval, the relay copies it to the upstream. The child's own prompt stays open.
-- The upstream's agent answers with `node relay.js answer <event_id> --allow | --deny [--message ..] | --answers '{"1":["Blue"]}' | --text ".."`. The relay delivers the answer into the child's open prompt. The first answer wins, whether it comes from the upstream or from the person at the child. Every answer is logged with who gave it (`state/answers.jsonl`).
-- A running upstream picks requests up with `node relay.js wait` (as a background task, which wakes the session when a request arrives) or `inbox`. An upstream that isn't running gets them by CLI resume.
+Answer one agent session's questions and approval requests from another session.
 
-- **A session with no upstream is not affected at all**: the hook finds no route and exits at once.
-- **Naming an upstream from inside a session:** `relay upstream claude:<id>` (or `codex:<id>`), `--remove` to clear it, `relay goal "<what this session is for>"`. **When launching a child:** set `RELAY_UPSTREAM=<harness>:<parent id>` (and optionally `RELAY_GOAL`), and the child registers itself on start. For launchers that can't set environment variables, put the `relay upstream ...` line in the child's brief. The how-to for agents is in `skills/relay/SKILL.md`.
-- **Context for the parent:** each request carries the child's name, goal, branch, first and latest prompt. `relay sessions` lists every known session with its goal, status and upstream. `relay ledger` shows what each child asked and how it was answered.
+When you run several agent sessions at once, each one stops and waits whenever it needs you: "Can I run this command?", "Which option do you want?", "Is this plan OK?". Upstream Relay sends those prompts to one session you choose, the **upstream** (the parent). You, or the agent in that session, answer there, and the answer goes back into the waiting session (the **child**). It works across harnesses: Claude Code to Claude Code, Codex to Codex, and either way between them.
 
-Files: `relay.js` (registry, Claude capture and waiting hook, delivery, answers); `codex/` (Codex capture, App Server client, Codex CLI glue); `docs/interaction-catalog.md` (every prompt type in both harnesses and how to answer it); `docs/codex-interactions.md` (full Codex detail); `tools/codex-send.js`; `state/` (runtime data, not in git).
+- The child's own prompt stays open. If you answer it there first, that answer is used and the relayed copy is ignored.
+- A session with no upstream is not affected at all. The relay checks, finds no route, and gets out of the way.
+- You can name or change a session's upstream at any time.
 
-## Install (Windows, as used here)
+## How it works
 
-Paths below assume the clone lives at `C:/Users/mrmal/le dev/Relay`. Change them if yours differs.
+```mermaid
+flowchart LR
+  subgraph child["Child session (Claude Code or Codex)"]
+    P["A prompt opens:<br/>question, approval or plan approval"]
+  end
+  P -- "1. the relay hook copies it,<br/>with the child's name, goal and progress" --> R[("Relay")]
+  R -- "2. the upstream picks it up:<br/>background wait, inbox,<br/>or shown on your next message" --> U["Upstream session<br/>(Claude Code or Codex)"]
+  U -- "3. relay answer ..." --> R
+  R -- "4. the answer goes into<br/>the child's open prompt" --> P
+  Y["You, at the child"] -. "or answer it there" .-> P
+  U -. "or handle it in the child's window<br/>(for example with computer use)" .-> P
+```
 
-- **Claude Code** (`~/.claude/settings.json` hooks): `PermissionRequest` → `node "<relay>/relay.js" hook claude` (timeout 600); `SessionStart` (startup|resume) → `node "<relay>/relay.js" session-start claude`; `UserPromptSubmit` → `node "<relay>/relay.js" prompt-hook`. Skill: copy `skills/relay` to `~/.claude/skills/relay`.
-- **Codex:** see `codex/` and the Codex section of the skill. The Codex skill mirror is in `.agents/skills/relay`.
-- **Retries:** a scheduled task runs `tools/flush-hidden.vbs` (no window) every 5 minutes: `schtasks /create /tn "Relay flush" /sc minute /mo 5 /tr "wscript.exe \"<relay>\tools\flush-hidden.vbs\""`.
-- Runtime data lives in `state/` (not in git).
+Whichever answer reaches the child's prompt first is the one used. Every answer is logged with who gave it.
 
-## Tested live (2026-12-05)
+## Install
 
-| Child → upstream | Question (options, multi-select, free text) | Approval |
+1. **Get the code.**
+   ```powershell
+   git clone https://github.com/MrMalkio/upstream-relay.git
+   cd upstream-relay
+   ```
+2. **Add the `relay` commands** (`relay` for Claude Code, `relay-codex` for Codex):
+   ```powershell
+   npm install -g .
+   ```
+3. **Add the hooks and skills** to Claude Code and Codex for your user. This backs up your settings first and is safe to run again:
+   ```powershell
+   node install/install.js
+   ```
+   Use `--claude` or `--codex` for just one, or `--dry-run` to see what it would change. If you prefer to edit settings yourself, copy from `install/claude-settings.example.json` and `install/codex-hooks.example.json`.
+4. **Restart** any open Claude Code and Codex sessions so they load the hooks. Codex asks you to review new hooks the first time; approve the relay ones.
+5. **Optional: retries.** If an upstream is busy, the relay retries later. The installer prints a command that runs those retries every 5 minutes (a Windows scheduled task, or a cron line elsewhere).
+
+Check it worked: `relay version` prints `0.0.1`.
+
+## Use it
+
+### Give a session an upstream
+
+```mermaid
+flowchart TD
+  A["A child needs an upstream"] --> B["When starting it:<br/>set RELAY_UPSTREAM=claude:&lt;parent id&gt;<br/>(or codex:&lt;parent id&gt;)"]
+  A --> C["From inside the child, any time:<br/>relay upstream claude:&lt;parent id&gt;"]
+  A --> D["From anywhere else:<br/>relay register claude &lt;child id&gt; codex &lt;parent id&gt;"]
+  A --> E["Launcher can't set variables?<br/>Put the 'relay upstream ...' line<br/>at the top of the child's brief"]
+```
+
+- **The parent's id:** in Claude Code it is in `CLAUDE_CODE_SESSION_ID`; in Codex, `CODEX_THREAD_ID`. `relay sessions` lists every known session with its id, so you can also find it by name.
+- **Say what the child is for:** `relay goal "Fix the login bug"`, or set `RELAY_GOAL` when starting it. The parent sees this with every request.
+- **Change it:** run `relay upstream ...` again with the new parent. Requests still waiting move to the new parent.
+- **Stop relaying:** `relay upstream --remove`.
+
+The easiest way is to ask the agent. The `relay` skill teaches it these commands, so "your upstream is the session called Planning" or "start a child for the tests and make me its upstream" is enough.
+
+### Answer from the upstream
+
+Each request shows which session asked, what it is working on, its latest progress notes, the question with every option (or the command it wants to run), and the exact command to answer it.
+
+| To | Run |
+|---|---|
+| See what is waiting | `relay inbox` |
+| Be woken when something arrives (Claude Code) | `relay wait --timeout 3600` as a background task |
+| Pick an option | `relay answer <event id> --answers '{"1":["Blue"]}'` |
+| Pick several, or several questions | `relay answer <event id> --answers '{"1":["Small","Large"],"2":["Yes"]}'` |
+| Give your own answer instead of an option | `relay answer <event id> --text "Use the staging database"` |
+| Approve | `relay answer <event id> --allow` |
+| Refuse | `relay answer <event id> --deny --message "Not on main"` |
+
+In `--answers`, `"1"` means the first question; the values are option labels or your own words. To give the child further instructions, send it a normal message; a refusal message reaches the agent as an error, not as an instruction from you.
+
+### Keep the parent up to date
+
+`relay prelay "Found the cause: the token expires early"` leaves a short progress note. Notes expire after 24 hours, and the latest three travel with every request, so the parent knows where the work stands, not just what the goal is.
+
+### See what is going on
+
+- `relay sessions`: every session the relay knows, with its goal, status and upstream.
+- `relay ledger`: what each child asked and how it was answered. `--source <id>` for one child.
+- `relay status`: requests and whether they were delivered.
+
+## What can be relayed
+
+| Prompt | Claude Code | Codex |
 |---|---|---|
-| Claude → Claude (upstream open and running) | ✅ | ✅ deny |
-| Claude → Codex | ✅ copy delivered | ✅ copy delivered |
-| Codex → Claude | ✅ free-text answer returned | ✅ |
-| Codex → Codex | ✅ | ✅ allow and deny |
-| Unregistered child | ✅ nothing sent | |
-| Local answer first | | ✅ later upstream answer had no effect (Codex) |
+| Questions with options, multi-select, or your own text | ✅ | ✅ |
+| Command, file and tool approvals | ✅ | ✅ |
+| Plan approval | ✅ approve or refuse | n/a |
+| MCP server forms (elicitation) | documented, not wired yet | documented, not wired yet |
+| Folder trust and first-run screens | not visible to hooks | not visible to hooks |
 
-Claude plan approval (`ExitPlanMode`) is answerable (deny tested). Feedback text cannot ride inside a deny; it must be sent as a message.
+Tested live on Windows on 2026-12-05 in every direction: Claude Code → Claude Code, Claude Code → Codex, Codex → Claude Code and Codex → Codex. Also tested: a session with no upstream sends nothing, an answer given at the child first wins, and changing the upstream moves open requests.
 
-## Backlog
+The full research on every prompt type in both harnesses and how each one is answered is in [docs/interaction-catalog.md](docs/interaction-catalog.md), with Codex detail in [docs/codex-interactions.md](docs/codex-interactions.md).
 
-- **Trust requests (low priority).** Only ask when the folder is not already trusted. Folder-trust dialogs appear before a session starts, so no hook can see them. Plan: when a session is launched or created remotely, the launcher sends a "trust this folder?" request through the relay (or Chirp), and on approval records the trust before starting the session. Claude: per-folder flag in `~/.claude.json`. Codex: project trust level in `config.toml`. Needs verification for each harness.
-- Codex children on a shared App Server (`--remote`); threads open in the Codex desktop app can't be reached.
-- MCP elicitation answers (`Elicitation` hook for Claude; `mcpServer/elicitation/request` for Codex): documented, not yet wired.
-- Plan feedback delivered as a message after a deny.
-- Chirp integration: Chirp as the surface that shows requests and sends answers.
+## Limits
+
+- **Claude Code parent that is open right now:** the relay can't type into a running Claude Code window, so the parent picks requests up with `relay wait`, `relay inbox`, or when you next send it a message. A Claude Code parent that isn't running is resumed with the request.
+- **Codex child open in the Codex desktop app:** the app keeps its prompts private. Approvals still go through the relay's hook, but for questions to be answered while the prompt stays open, start the Codex child against a shared App Server (`codex --remote`); see [docs/codex-interactions.md](docs/codex-interactions.md).
+- **Plan feedback** ("change step 3") can't travel inside a refusal. Refuse the plan, then send the feedback as a message.
+
+## Related: whisper-to
+
+Upstream Relay carries **prompts and their answers**. Its companion skill, **whisper-to**, carries **messages**: it delivers a note or a new task straight into another Claude Code or Codex session, or starts a new session with a mission. Use the relay to answer a child's question or approval; use whisper-to to tell a session something it didn't ask for, such as feedback on a plan, a follow-up task or review findings. whisper-to is part of the author's Mojo skills collection.
+
+## Files
+
+| Path | What it is |
+|---|---|
+| `relay.js` | The relay: routes, the Claude Code hook, delivery and answers. Run it with no arguments for every command |
+| `codex/` | Codex capture hook, App Server watcher and the `relay-codex` command |
+| `skills/claude/relay/` | The skill for Claude Code |
+| `skills/codex/relay/` | The skill for Codex |
+| `install/` | The installer and example hook settings |
+| `tools/` | The hidden retry launcher for Windows, and a helper that sends a message to a Codex thread |
+| `docs/` | Research: every prompt type and how to answer it |
+| `state/` | Created at run time: routes, requests, answers. Not in git |
+
+Tests: `npm test` (response shapes). Live end-to-end tests: see "Verify the adapter" in [docs/codex-interactions.md](docs/codex-interactions.md).
+
+## Roadmap
+
+- Folder-trust requests, asked only when the folder isn't trusted yet.
+- MCP elicitation answers in both harnesses.
+- Plan feedback delivered as a message automatically after a refusal.
+- Delivery into an open Claude Code parent without waiting for it.
+- [Chirp](https://www.chrrpr.com) as a place to see requests and answer them.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
+
+---
+
+Upstream Relay is being built into [Chirp](https://www.chrrpr.com) as a native capability: your agents' questions and approvals reach you wherever you are, and your answer goes straight back to the session that asked, so you can keep your agents moving remotely without sitting in front of each one.

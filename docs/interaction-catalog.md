@@ -1,6 +1,6 @@
-# Upstream Relay — interaction catalog and round-trip paths
+# Interaction catalog: every prompt in Claude Code and Codex, and how to answer it
 
-Status 2026-12-05. Claude Code 2.1.337 (tested live) and Codex (CLI 0.157, desktop app bundle 0.173). "Live" means it was proven in a dedicated test session on this PC. "Docs" means it is documented but not yet proven here.
+Checked against Claude Code 2.1.337 and Codex (CLI 0.157, desktop app bundle 0.173). "Live" means it was proven in a dedicated test session. "Docs" means it is documented but not yet proven.
 
 ## Claude Code
 
@@ -30,7 +30,7 @@ Same rule as a deny message: any free text the relay puts in a `message` reaches
 
 ## Codex
 
-Full catalog: `C:/Users/mrmal/Documents/Codex/2026-12-04/realtime-voice-chat-2/outputs/codex-interactions.md` (all 11 App Server request types and 14 hook events, both builds, with wire shapes). Summary:
+Full catalog: [codex-interactions.md](codex-interactions.md) (all 11 App Server request types and 14 hook events, both builds, with wire shapes). Summary:
 
 Codex has **two answer paths with different timing**:
 
@@ -53,12 +53,13 @@ Codex has **two answer paths with different timing**:
 - **Authorization gap (live):** a connection that was never subscribed to the thread, but knew the live request ID, could answer it. The relay itself must check who is answering.
 - **Answer validation:** a malformed winning reply still consumes the request, which can mean a denial or a skipped question. Validate the answer before sending it.
 
-## Round-trip design (proposed)
+## How the relay answers
 
-1. **Capture**, as now. Claude: `PermissionRequest`. Codex: App Server request (preferred) or the `PermissionRequest` hook.
-2. **Show it upstream**, as now, plus the answer options in a fixed form with a numbered menu. The upstream agent answers by running `relay answer <event_id> <choice>` (or `--text`, `--allow`, `--deny`). The relay checks that the caller is the designated upstream session for that child, that the event is still pending, and that the answer fits the request's allowed choices.
-3. **Deliver to the child:**
-   - **Claude child:** the child's `PermissionRequest` hook waits, with the local dialog already on screen. It polls the relay for an answer to its event and prints the matching JSON. If the person answers at the child first, the hook's answer is ignored and the hook exits at its timeout.
-   - **Codex child:** the relay's App Server client replies to the pending request ID. If the person answers locally first, the relay's reply has no effect.
-4. **Things that can't travel as structured answers** (plan feedback, "tell Claude what to change", free-form follow-ups) go as a plain deny plus a separate message to the child. That message is subject to the delivery rules above: it waits if the child is busy.
-5. **Record** who answered, from where and when, in `deliveries.jsonl`.
+1. **Capture.** Claude Code: the `PermissionRequest` hook. Codex: the App Server watcher (preferred) or the `PermissionRequest` hook.
+2. **Show it upstream** with the child's context (name, goal, branch, prompts, prelays), every option, and the exact answer command.
+3. **Answer.** The upstream runs `relay answer <event id> ...`. The relay checks that the answer has the right shape and that the request is still open. It does not restrict who may answer.
+4. **Deliver to the child.**
+   - **Claude Code child:** the child's `PermissionRequest` hook waits with the local dialog already on screen and prints the answer as soon as it arrives. If the person answers at the child first, that answer is used.
+   - **Codex child:** the watcher replies to the pending App Server request. If the person answers locally first, the relay's reply has no effect.
+5. **Anything that is not a structured answer** (plan feedback, follow-up instructions) goes as a plain deny plus a separate message to the child.
+6. **Record** who answered and when (`state/answers.jsonl`, `state/deliveries.jsonl`).
